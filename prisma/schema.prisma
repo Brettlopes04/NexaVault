@@ -1,0 +1,1010 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String        @id @default(uuid())
+  email             String        @unique
+  name              String?
+  passwordHash      String?
+  role              String        @default("USER") // USER | ADMIN
+  image             String?
+  emailVerified     Boolean       @default(false)
+  status            String        @default("ACTIVE") // ACTIVE | SUSPENDED | PENDING_VERIFICATION
+  twoFactorEnabled  Boolean       @default(false)
+  usedStorageBytes  Float         @default(0)
+  storageQuotaBytes Float         @default(10995116277760) // 10 TB default
+  trashRetentionDays Int          @default(30)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  oauthAccounts     OAuthAccount[]
+  emailVerifications EmailVerificationToken[]
+  passwordResets    PasswordResetToken[]
+  folders           Folder[]
+  files             FileItem[]
+  albums            Album[]
+  shareLinks        ShareLink[]
+  sharesCreated     UserShare[]           @relation("SharedByMe")
+  sharesReceived    UserShare[]           @relation("SharedWithMe")
+  comments          FileComment[]
+  activityLogs      ActivityLog[]
+  trashRecords      TrashRecord[]
+  createdVersions   FileVersion[]
+  uploadSessions    UploadSession[]
+  vaultProfile      VaultProfile?
+  vaultFolders      VaultFolder[]
+  vaultItems        VaultItem[]
+  securityAuditLogs SecurityAuditLog[]
+  documentChunks    DocumentChunk[]
+  brainIndexes      BrainDocumentIndex[]
+  brainConversations BrainConversation[]
+  docIntelligenceJobs DocIntelligenceJob[]
+  smartFolders      SmartFolder[]
+  orgSuggestions    OrgSuggestion[]
+  cleanupAuditLogs  CleanupAuditLog[]
+  integrityLogs     StorageIntegrityLog[]
+  sessions          UserSession[]
+  automationRules   AutomationRule[]
+  automationApprovals AutomationApproval[]
+  inAppNotifications InAppNotification[]
+  backupSnapshots   BackupSnapshot[]
+  backupSchedules   BackupSchedule[]
+  restoreAuditLogs  RestoreAuditLog[]
+  noteFolders       NoteFolder[]
+  notes             NoteItem[]
+  noteReminders     NoteReminder[]
+  noteCustomTemplates NoteCustomTemplate[]
+  noteStickyItems   NoteStickyItem[]
+  noteSavedSearches NoteSavedSearch[]
+  noteComments      NoteComment[]
+  sessionTimeoutDays Int          @default(7)
+  clipboardClearSeconds Int       @default(30)
+  allowAiProcessing Boolean       @default(true)
+  allowDocumentIndexing Boolean   @default(true)
+  allowTelemetry    Boolean       @default(false)
+
+  @@index([email])
+}
+
+model Folder {
+  id          String        @id @default(uuid())
+  name        String
+  userId      String
+  parentId    String?
+  isFavorite  Boolean       @default(false)
+  deletedAt   DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent      Folder?       @relation("FolderToFolder", fields: [parentId], references: [id], onDelete: Cascade)
+  children    Folder[]      @relation("FolderToFolder")
+  files       FileItem[]
+  shareLinks  ShareLink[]
+  userShares  UserShare[]
+  trashRecord TrashRecord?
+
+  @@index([userId, parentId])
+  @@index([deletedAt])
+}
+
+model PhysicalObject {
+  id           String        @id @default(uuid())
+  contentHash  String        @unique // SHA-256
+  storageKey   String        @unique
+  provider     String        @default("local") // local | s3 | r2 | b2 | minio
+  size         Float
+  mimeType     String
+  refCount     Int           @default(1)
+  createdAt    DateTime      @default(now())
+
+  files        FileItem[]
+  versions     FileVersion[]
+
+  @@index([contentHash])
+}
+
+model FileItem {
+  id               String          @id @default(uuid())
+  name             String
+  extension        String
+  mimeType         String
+  size             Float
+  userId           String
+  folderId         String?
+  physicalObjectId String
+  isFavorite       Boolean         @default(false)
+  isPhoto          Boolean         @default(false)
+  isVideo          Boolean         @default(false)
+  capturedAt       DateTime?
+  deletedAt        DateTime?
+  currentVersionId String?
+  tags             String?
+  category         String?
+  lastAccessedAt   DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder           Folder?         @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  physicalObject   PhysicalObject  @relation(fields: [physicalObjectId], references: [id], onDelete: Restrict)
+  photoMetadata    PhotoMetadata?
+  versions         FileVersion[]
+  albumItems       AlbumItem[]
+  shareLinks       ShareLink[]
+  userShares       UserShare[]
+  comments         FileComment[]
+  trashRecord      TrashRecord?
+  vaultItems       VaultItem[]
+  documentChunks   DocumentChunk[]
+  brainIndex       BrainDocumentIndex?
+  docIntelligenceJobs DocIntelligenceJob[]
+  orgSuggestions   OrgSuggestion[]
+
+  @@index([userId, folderId])
+  @@index([userId, isPhoto, isVideo])
+  @@index([userId, isFavorite])
+  @@index([deletedAt])
+  @@index([capturedAt])
+}
+
+model FileVersion {
+  id               String         @id @default(uuid())
+  fileId           String
+  versionNumber    Int
+  physicalObjectId String
+  size             Float
+  createdById      String
+  changeSource     String         @default("REPLACEMENT") // REPLACEMENT | RESTORE | INITIAL | MANUAL
+  changeSummary    String?
+  isCurrent        Boolean        @default(false)
+  retentionStatus  String         @default("ACTIVE") // ACTIVE | ARCHIVED | EXPIRED
+  createdAt        DateTime       @default(now())
+
+  file             FileItem       @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  physicalObject   PhysicalObject @relation(fields: [physicalObjectId], references: [id], onDelete: Restrict)
+  createdBy        User           @relation(fields: [createdById], references: [id])
+
+  @@index([fileId])
+  @@index([fileId, versionNumber])
+}
+
+model PhotoMetadata {
+  id            String    @id @default(uuid())
+  fileId        String    @unique
+  width         Int?
+  height        Int?
+  cameraMake    String?
+  cameraModel   String?
+  exposureTime  String?
+  fNumber       Float?
+  iso           Int?
+  focalLength   Float?
+  latitude      Float?
+  longitude     Float?
+  takenAt       DateTime?
+  thumbnailKey  String?
+  previewKey    String?
+
+  file          FileItem  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+}
+
+model Album {
+  id           String      @id @default(uuid())
+  name         String
+  description  String?
+  coverPhotoId String?
+  userId       String
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items        AlbumItem[]
+
+  @@index([userId])
+}
+
+model AlbumItem {
+  id        String   @id @default(uuid())
+  albumId   String
+  fileId    String
+  addedAt   DateTime @default(now())
+
+  album     Album    @relation(fields: [albumId], references: [id], onDelete: Cascade)
+  file      FileItem @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([albumId, fileId])
+}
+
+model ShareLink {
+  id                  String           @id @default(uuid())
+  token               String           @unique
+  tokenHash           String?          @unique
+  fileId              String?
+  folderId            String?
+  noteId              String?
+  createdById         String
+  isPasswordProtected Boolean          @default(false)
+  passwordHash        String?
+  expiresAt           DateTime?
+  allowDownload       Boolean          @default(true)
+  permission          String           @default("VIEW") // VIEW | DOWNLOAD | EDIT
+  accessCount         Int              @default(0)
+  maxUses             Int?
+  isRevoked           Boolean          @default(false)
+  revokedAt           DateTime?
+  createdAt           DateTime         @default(now())
+
+  createdBy           User             @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  file                FileItem?        @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  folder              Folder?          @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  note                NoteItem?        @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  accessLogs          ShareAccessLog[]
+
+  @@index([token])
+  @@index([tokenHash])
+  @@index([createdById])
+  @@index([isRevoked])
+  @@index([noteId])
+}
+
+model UserShare {
+  id           String           @id @default(uuid())
+  fileId       String?
+  folderId     String?
+  noteId       String?
+  ownerId      String
+  recipientId  String
+  permission   String           @default("VIEW") // VIEW | DOWNLOAD | EDIT | MANAGE
+  status       String           @default("ACCEPTED") // PENDING | ACCEPTED | DECLINED | REVOKED
+  expiresAt    DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  owner        User             @relation("SharedByMe", fields: [ownerId], references: [id], onDelete: Cascade)
+  recipient    User             @relation("SharedWithMe", fields: [recipientId], references: [id], onDelete: Cascade)
+  file         FileItem?        @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  folder       Folder?          @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  note         NoteItem?        @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  accessLogs   ShareAccessLog[]
+
+  @@index([ownerId])
+  @@index([recipientId])
+  @@index([fileId])
+  @@index([folderId])
+  @@index([status])
+  @@index([noteId])
+}
+
+model ShareAccessLog {
+  id           String      @id @default(uuid())
+  shareLinkId  String?
+  userShareId  String?
+  fileId       String?
+  folderId     String?
+  noteId       String?
+  userId       String?
+  action       String      // VIEW | DOWNLOAD | EDIT | COMMENT | FAILED_PASSWORD
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime    @default(now())
+
+  shareLink    ShareLink?  @relation(fields: [shareLinkId], references: [id], onDelete: Cascade)
+  userShare    UserShare?  @relation(fields: [userShareId], references: [id], onDelete: Cascade)
+
+  @@index([shareLinkId])
+  @@index([userShareId])
+  @@index([fileId])
+  @@index([noteId])
+  @@index([createdAt])
+}
+
+model FileComment {
+  id        String    @id @default(uuid())
+  fileId    String
+  userId    String
+  content   String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  file      FileItem  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([fileId])
+  @@index([userId])
+}
+
+model ActivityLog {
+  id        String   @id @default(uuid())
+  userId    String
+  action    String
+  fileId    String?
+  folderId  String?
+  details   String?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model TrashRecord {
+  id               String    @id @default(uuid())
+  fileId           String?   @unique
+  folderId         String?   @unique
+  userId           String
+  originalParentId String?
+  deletedAt        DateTime  @default(now())
+  scheduledPurgeAt DateTime
+
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  file             FileItem? @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  folder           Folder?   @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model UploadSession {
+  id              String   @id @default(uuid())
+  userId          String
+  filename        String
+  mimeType        String
+  size            Float
+  folderId        String?
+  uploadId        String?
+  storageKey      String
+  chunkSize       Int
+  totalChunks     Int
+  completedChunks String   @default("[]")
+  status          String   @default("PENDING")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+model VaultProfile {
+  id                      String    @id @default(uuid())
+  userId                  String    @unique
+  isInitialized           Boolean   @default(false)
+  salt                    String    // Base64 master key salt
+  wrappedVaultKey         String    // Base64 AES-GCM encrypted vault key
+  vaultKeyIv              String    // Base64 IV used for wrapping
+  recoveryWrappedVaultKey String?   // Base64 recovery-key wrapped vault key
+  recoveryKeyIv           String?   // Base64 IV used for recovery wrapping
+  autoLockMinutes         Int       @default(15)
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VaultFolder {
+  id        String      @id @default(uuid())
+  name      String
+  userId    String
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     VaultItem[]
+
+  @@index([userId])
+}
+
+model VaultItem {
+  id            String             @id @default(uuid())
+  userId        String
+  folderId      String?
+  category      String             // "LOGIN" | "CARD" | "IDENTITY" | "NOTE" | "AUTHENTICATOR" | "SECRET"
+  title         String             // Display title
+  encryptedData String             // Base64 AES-256-GCM ciphertext
+  iv            String             // Base64 12-byte IV
+  isFavorite    Boolean            @default(false)
+  linkedFileId  String?            // Optional foreign key to FileItem
+  deletedAt     DateTime?          // Soft delete
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder        VaultFolder?       @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  linkedFile    FileItem?          @relation(fields: [linkedFileId], references: [id], onDelete: SetNull)
+  versions      VaultItemVersion[]
+
+  @@index([userId, category])
+  @@index([userId, isFavorite])
+  @@index([deletedAt])
+}
+
+model VaultItemVersion {
+  id            String    @id @default(uuid())
+  vaultItemId   String
+  encryptedData String
+  iv            String
+  createdAt     DateTime  @default(now())
+
+  vaultItem     VaultItem @relation(fields: [vaultItemId], references: [id], onDelete: Cascade)
+
+  @@index([vaultItemId])
+}
+
+model UserSession {
+  id           String    @id @default(uuid())
+  userId       String
+  sessionToken String    @unique
+  deviceType   String    @default("desktop") // desktop | mobile | tablet | unknown
+  deviceName   String?
+  browser      String?
+  os           String?
+  ipAddress    String?
+  lastActiveAt DateTime  @default(now())
+  expiresAt    DateTime
+  isRevoked    Boolean   @default(false)
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([sessionToken])
+  @@index([isRevoked])
+}
+
+model OAuthAccount {
+  id                String   @id @default(uuid())
+  userId            String
+  provider          String   // e.g. "google"
+  providerAccountId String   // Google sub
+  email             String?
+  displayName       String?
+  avatarUrl         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@index([provider, email])
+}
+
+model EmailVerificationToken {
+  id         String   @id @default(uuid())
+  userId     String
+  tokenHash  String   @unique
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tokenHash])
+}
+
+model PasswordResetToken {
+  id         String    @id @default(uuid())
+  userId     String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tokenHash])
+}
+
+model SecurityAuditLog {
+  id        String   @id @default(uuid())
+  userId    String
+  eventType String   // "SIGN_IN" | "AUTH_FAILED" | "SESSION_REVOKED" | "PASSWORD_CHANGED" | "RECOVERY_CONFIGURED" | "SHARE_MODIFIED" | "VAULT_ACCESSED" | "BACKUP_VERIFIED"
+  details   String?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([eventType])
+}
+
+model DocumentChunk {
+  id          String    @id @default(uuid())
+  fileId      String
+  userId      String
+  chunkIndex  Int
+  pageNumber  Int?
+  text        String
+  embedding   String    // JSON array of 384 float numbers
+  tokenCount  Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  file        FileItem  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([fileId])
+  @@index([fileId, chunkIndex])
+}
+
+model BrainDocumentIndex {
+  id           String    @id @default(uuid())
+  fileId       String    @unique
+  userId       String
+  status       String    // "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED"
+  pageCount    Int       @default(0)
+  chunkCount   Int       @default(0)
+  errorMessage String?
+  indexedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  file         FileItem  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+model BrainConversation {
+  id        String         @id @default(uuid())
+  userId    String
+  title     String
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  BrainMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+model BrainMessage {
+  id             String            @id @default(uuid())
+  conversationId String
+  role           String            // "USER" | "ASSISTANT"
+  content        String
+  citations      String?           // JSON array of citation objects
+  isReported     Boolean           @default(false)
+  feedbackNote   String?
+  createdAt      DateTime          @default(now())
+
+  conversation   BrainConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+model DocIntelligenceJob {
+  id              String    @id @default(uuid())
+  fileId          String
+  userId          String
+  status          String    @default("PENDING") // PENDING | PROCESSING | COMPLETED | FAILED | CANCELLED
+  progress        Int       @default(0) // 0 - 100
+  stage           String    @default("EXTRACTING") // EXTRACTING | OCR | ANALYZING_METADATA | TEMPLATE_MATCHING | DONE
+  documentType    String?   // Suggested or confirmed template type
+  confidence      Float?    // Document classification confidence (0.0 - 1.0)
+  ocrPerformed    Boolean   @default(false)
+  ocrConfidence   Float?    // OCR confidence average (0.0 - 100.0)
+  extractedTitle  String?
+  pageCount       Int       @default(0)
+  rawText         String?   // Extracted/OCR full text
+  summary         String?   // Structured document summary
+  entities        String?   // JSON array of entities
+  fields          String?   // JSON array of template fields
+  metadata        String?   // JSON document properties
+  errorMessage    String?
+  completedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  file            FileItem  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([fileId])
+}
+
+model SmartFolder {
+  id          String    @id @default(uuid())
+  userId      String
+  name        String
+  icon        String?   @default("Folder")
+  color       String?   @default("indigo")
+  rules       String    // JSON string array of rule criteria
+  sortField   String    @default("updatedAt")
+  sortOrder   String    @default("desc")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model OrgSuggestion {
+  id             String    @id @default(uuid())
+  userId         String
+  fileId         String
+  type           String    // "MOVE_FOLDER" | "RENAME" | "TAG" | "CATEGORY"
+  currentValue   String?
+  suggestedValue String
+  reason         String
+  confidence     Float     @default(0.85) // 0.0 - 1.0
+  status         String    @default("PENDING") // PENDING | APPLIED | DISMISSED | REVERTED
+  appliedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  file           FileItem  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([fileId])
+}
+
+model CleanupAuditLog {
+  id         String    @id @default(uuid())
+  userId     String
+  action     String    // "TRASH_DUPLICATES" | "APPLY_SUGGESTION" | "UNDO_SUGGESTION" | "RESTORE_TRASH"
+  details    String    // JSON metadata { fileIds, fileNames, bytesReclaimed, previousState }
+  revertable Boolean   @default(true)
+  reverted   Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model StorageIntegrityLog {
+  id              String    @id @default(uuid())
+  userId          String
+  scannedFiles    Int       @default(0)
+  healthyFiles    Int       @default(0)
+  missingBlobs    Int       @default(0)
+  hashMismatch    Int       @default(0)
+  orphanedObjects Int       @default(0)
+  details         String?   // JSON array of anomalies
+  status          String    @default("COMPLETED") // SCANNING | COMPLETED | WARNING | FAILED
+  createdAt       DateTime  @default(now())
+
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model AutomationRule {
+  id               String                @id @default(uuid())
+  userId           String
+  name             String
+  description      String?
+  trigger          String                // FILE_UPLOADED | FILE_UPDATED | DOC_PROCESSING_COMPLETED | FILE_MOVED | DOC_EXPIRY_APPROACHING | DUPLICATE_DETECTED | SHARE_LINK_EXPIRING | BACKUP_FAILED | VAULT_SECURITY_EVENT
+  conditions       String                @default("[]") // JSON array of condition objects { field, operator, value }
+  actions          String                @default("[]") // JSON array of action objects { type, params }
+  isEnabled        Boolean               @default(true)
+  requiresApproval Boolean               @default(false)
+  rateLimitPerHour Int                   @default(60)
+  executionCount   Int                   @default(0)
+  lastExecutedAt   DateTime?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  user             User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  executions       AutomationExecution[]
+  approvals        AutomationApproval[]
+
+  @@index([userId, isEnabled])
+  @@index([userId, trigger])
+}
+
+model AutomationExecution {
+  id              String         @id @default(uuid())
+  ruleId          String
+  userId          String
+  triggerEvent    String
+  targetFileId    String?
+  status          String         @default("COMPLETED") // COMPLETED | FAILED | PENDING_APPROVAL | CANCELLED | SKIPPED
+  idempotencyKey  String         @unique
+  inputPayload    String?        // JSON summary of triggering object
+  actionResults   String?        // JSON summary of actions performed
+  errorMessage    String?
+  retryCount      Int            @default(0)
+  maxRetries      Int            @default(3)
+  durationMs      Int            @default(0)
+  createdAt       DateTime       @default(now())
+
+  rule            AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@index([ruleId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model AutomationApproval {
+  id            String         @id @default(uuid())
+  ruleId        String
+  userId        String
+  executionId   String?
+  targetFileId  String?
+  actionType    String         // MOVE_TO_FOLDER | RENAME_FILE | APPLY_TAG
+  actionPayload String         // JSON
+  status        String         @default("PENDING") // PENDING | APPROVED | REJECTED
+  reason        String?
+  resolvedAt    DateTime?
+  createdAt     DateTime       @default(now())
+
+  rule          AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([ruleId])
+}
+
+model InAppNotification {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  message   String
+  type      String   @default("INFO") // INFO | WARNING | SUCCESS | APPROVAL_REQUIRED
+  link      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model BackupSnapshot {
+  id                 String    @id @default(uuid())
+  userId             String
+  name               String
+  type               String    // FULL | INCREMENTAL | DATABASE | VAULT_ONLY | FILES_ONLY
+  status             String    @default("COMPLETED") // PENDING | IN_PROGRESS | COMPLETED | FAILED | VERIFIED
+  storageKey         String?   // Location in storage or local backups directory
+  sizeBytes          BigInt    @default(0)
+  fileCount          Int       @default(0)
+  folderCount        Int       @default(0)
+  vaultItemCount     Int       @default(0)
+  contentHash        String    // SHA-256 of the backup archive
+  isEncrypted        Boolean   @default(true)
+  encryptionAlgo     String    @default("AES-256-GCM")
+  keyDerivation      String?   @default("PBKDF2-SHA256:100000")
+  salt               String?   // Base64
+  iv                 String?   // Base64
+  authTag            String?   // Base64
+  parentSnapshotId   String?
+  manifest           String    // JSON text containing complete inventory & metadata
+  verificationReport String?   // JSON verification details
+  isVerified         Boolean   @default(false)
+  verifiedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, type])
+}
+
+model BackupSchedule {
+  id                 String    @id @default(uuid())
+  userId             String
+  frequency          String    // DAILY | WEEKLY | MONTHLY
+  backupType         String    @default("FULL") // FULL | INCREMENTAL
+  retentionDays      Int       @default(30)
+  includeVault       Boolean   @default(true)
+  includeFiles       Boolean   @default(true)
+  isEnabled          Boolean   @default(true)
+  lastRunAt          DateTime?
+  nextRunAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isEnabled])
+}
+
+model RestoreAuditLog {
+  id                 String    @id @default(uuid())
+  userId             String
+  snapshotId         String?
+  scope              String    @default("FULL") // FULL | FILES_ONLY | VAULT_ONLY | METADATA_ONLY
+  conflictStrategy   String    @default("RESTORE_AS_COPY") // RESTORE_AS_COPY | SKIP | OVERWRITE
+  targetFolder       String?
+  status             String    @default("COMPLETED") // IN_PROGRESS | COMPLETED | FAILED | PARTIAL
+  restoredFilesCount Int       @default(0)
+  skippedFilesCount  Int       @default(0)
+  failedFilesCount   Int       @default(0)
+  restoredVaultCount Int       @default(0)
+  details            String    // JSON breakdown of restored/skipped items
+  createdAt          DateTime  @default(now())
+
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model NoteFolder {
+  id          String        @id @default(uuid())
+  userId      String
+  name        String
+  parentId    String?
+  color       String?       @default("#6366f1")
+  icon        String?       @default("folder")
+  isNotebook  Boolean       @default(false)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent      NoteFolder?   @relation("NoteFolderHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children    NoteFolder[]  @relation("NoteFolderHierarchy")
+  notes       NoteItem[]
+
+  @@index([userId, parentId])
+}
+
+model NoteItem {
+  id              String        @id @default(uuid())
+  userId          String
+  folderId        String?
+  title           String        @default("Untitled Note")
+  content         String        // JSON UniversalNoteSchema
+  plainText       String        @default("")
+  type            String        @default("RICH_TEXT") // RICH_TEXT | PLAIN_TEXT | HANDWRITING | DRAWING | AUDIO | PDF_ANNOTATION | MIXED
+  color           String        @default("default") // default | amber | emerald | blue | purple | rose | slate
+  isPinned        Boolean       @default(false)
+  isFavorite      Boolean       @default(false)
+  isArchived      Boolean       @default(false)
+  isLocked        Boolean       @default(false)
+  lockType        String        @default("NONE") // NONE | COSMETIC | ENCRYPTED
+  encryptedData   String?
+  encryptionIv    String?
+  lockedAt        DateTime?
+  unlockedUntil   DateTime?
+  tags            String        @default("[]") // JSON string array
+  hasHandwriting  Boolean       @default(false)
+  hasAudio        Boolean       @default(false)
+  hasPdf          Boolean       @default(false)
+  hasAttachments  Boolean       @default(false)
+  attachments     String        @default("[]") // JSON array
+  audioRecordings String        @default("[]") // JSON array
+  canvasDrawings  String        @default("[]") // JSON array
+  pdfAnnotations  String        @default("[]") // JSON array
+  version         Int           @default(1)
+  deletedAt       DateTime?
+  lastEditedAt    DateTime      @default(now())
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder          NoteFolder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  versions        NoteVersion[]
+  reminders       NoteReminder[]
+  shareLinks      ShareLink[]
+  shares          UserShare[]
+  comments        NoteComment[]
+
+  @@index([userId, folderId])
+  @@index([userId, deletedAt])
+  @@index([userId, isPinned, isFavorite])
+  @@index([userId, lastEditedAt])
+}
+
+model NoteVersion {
+  id           String        @id @default(uuid())
+  noteId       String
+  version      Int
+  title        String
+  content      String
+  isLocked     Boolean       @default(false)
+  lockType     String        @default("NONE") // NONE | COSMETIC | ENCRYPTED
+  encryptedData String?
+  encryptionIv String?
+  summary      String?       @default("Auto-saved revision")
+  changeSource String?       @default("AUTO_SAVE") // AUTO_SAVE | MANUAL_SAVE | OFFLINE_SYNC | VERSION_RESTORE | CONFLICT_MERGE | AI_ASSIST | CONFLICT_OVERWRITE
+  authorId     String?
+  createdAt    DateTime      @default(now())
+
+  note         NoteItem      @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@index([noteId, version])
+}
+
+model NoteReminder {
+  id           String    @id @default(uuid())
+  userId       String
+  noteId       String
+  title        String    @default("Note Reminder")
+  dueAt        DateTime
+  timeZone     String    @default("UTC")
+  recurrence   String    @default("NONE") // NONE | DAILY | WEEKLY | MONTHLY
+  status       String    @default("PENDING") // PENDING | TRIGGERED | SNOOZED | COMPLETED | DISMISSED
+  snoozedUntil DateTime?
+  history      String    @default("[]") // JSON audit history
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  note         NoteItem  @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, dueAt])
+  @@index([noteId])
+}
+
+model NoteCustomTemplate {
+  id          String    @id @default(uuid())
+  userId      String
+  name        String
+  description String?
+  category    String    @default("Custom")
+  content     String    // JSON UniversalNoteSchema or template body
+  style       String?   // JSON NotePageStyle
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, category])
+}
+
+model NoteStickyItem {
+  id           String    @id @default(uuid())
+  userId       String
+  text         String    @default("")
+  color        String    @default("#fef08a") // yellow, mint, lavender, coral, sky, rose, slate
+  posX         Float     @default(40)
+  posY         Float     @default(40)
+  width        Float     @default(220)
+  height       Float     @default(220)
+  isMinimized  Boolean   @default(false)
+  isPinned     Boolean   @default(false)
+  linkedNoteId String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isPinned])
+}
+
+model NoteSavedSearch {
+  id         String    @id @default(uuid())
+  userId     String
+  name       String
+  query      String
+  filterJson String    @default("{}") // JSON string of filter options
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model NoteComment {
+  id        String    @id @default(uuid())
+  noteId    String
+  userId    String
+  content   String
+  resolved  Boolean   @default(false)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  note      NoteItem  @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([noteId])
+  @@index([userId])
+}
+
+

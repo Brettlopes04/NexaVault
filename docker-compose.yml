@@ -1,0 +1,59 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nexavault-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3005
+      HOSTNAME: "0.0.0.0"
+      DATABASE_URL: ${DATABASE_URL:-file:/app/prisma/prod.db}
+      LOCAL_STORAGE_DIR: ${LOCAL_STORAGE_DIR:-/app/uploads}
+    volumes:
+      - ./prisma:/app/prisma
+      - ./uploads:/app/uploads
+      - ./backups:/app/backups
+      - ./data:/app/data
+    networks:
+      - nexavault_internal
+    expose:
+      - "3005"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3005/api/health').then((r)=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: nexavault-caddy
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - nexavault_internal
+
+networks:
+  nexavault_internal:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
