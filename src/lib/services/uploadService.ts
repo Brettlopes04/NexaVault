@@ -37,10 +37,19 @@ export class UploadService {
     });
 
     if (physicalObj) {
-      // Re-use existing physical object, increment refCount
+      // If the object was recorded under a different provider (e.g. local before B2/R2)
+      // or is missing from the active storage bucket, re-upload it now.
+      const existsInStorage =
+        physicalObj.provider === providerName && (await storage.exists(physicalObj.storageKey));
+      if (!existsInStorage) {
+        await storage.upload(physicalObj.storageKey, buffer, mimeType);
+      }
       await prisma.physicalObject.update({
         where: { id: physicalObj.id },
-        data: { refCount: { increment: 1 } },
+        data: {
+          refCount: { increment: 1 },
+          provider: providerName,
+        },
       });
     } else {
       // Store physical file
