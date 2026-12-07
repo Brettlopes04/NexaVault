@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import fs from 'fs/promises';
 import path from 'path';
 import { requireAuth } from '@/lib/auth';
+import { getLocalStorageBaseDir } from '@/lib/storage/LocalStorageProvider';
 
 export async function PUT(req: Request) {
   try {
@@ -23,8 +24,8 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: 'Invalid partNumber' }, { status: 400 });
     }
 
-    const baseDir = path.resolve(process.env.LOCAL_STORAGE_DIR || './uploads');
-    const tempDir = path.resolve(baseDir, '.temp_multipart', uploadId);
+    const baseDir = getLocalStorageBaseDir();
+    const tempDir = path.resolve(/*turbopackIgnore: true*/ baseDir, '.temp_multipart', uploadId);
     if (!tempDir.startsWith(baseDir + path.sep)) {
       return NextResponse.json({ error: 'Invalid upload path' }, { status: 400 });
     }

@@ -3,12 +3,20 @@ import { existsSync, createReadStream } from 'fs';
 import path from 'path';
 import { StorageProvider, MultipartPart, ObjectMetadata } from './StorageProvider';
 
+export function getLocalStorageBaseDir(): string {
+  const configured =
+    process.env.LOCAL_STORAGE_DIR ||
+    (process.env.VERCEL ? '/tmp/nexavault-uploads' : './uploads');
+  return path.resolve(/*turbopackIgnore: true*/ configured);
+}
+
 export class LocalStorageProvider implements StorageProvider {
   private baseDir: string;
 
-  constructor(baseDir: string = process.env.LOCAL_STORAGE_DIR || './uploads') {
-    this.baseDir = path.resolve(baseDir);
-    this.ensureBaseDir();
+  constructor(baseDir?: string) {
+    this.baseDir = baseDir
+      ? path.resolve(/*turbopackIgnore: true*/ baseDir)
+      : getLocalStorageBaseDir();
   }
 
   private async ensureBaseDir() {

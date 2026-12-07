@@ -3,12 +3,13 @@ import fs from 'fs/promises';
 import { existsSync } from 'fs';
 import path from 'path';
 import { requireAuth } from '@/lib/auth';
+import { getLocalStorageBaseDir } from '@/lib/storage/LocalStorageProvider';
 
 function resolveSafeStoragePath(rawKey: string): string | null {
   if (!rawKey || rawKey.includes('\0')) return null;
-  const baseDir = path.resolve(process.env.LOCAL_STORAGE_DIR || './uploads');
+  const baseDir = getLocalStorageBaseDir();
   const normalized = path.normalize(rawKey).replace(/^(\.\.[/\\])+/, '');
-  const resolved = path.resolve(baseDir, normalized);
+  const resolved = path.resolve(/*turbopackIgnore: true*/ baseDir, normalized);
   if (!resolved.startsWith(baseDir + path.sep)) {
     return null;
   }

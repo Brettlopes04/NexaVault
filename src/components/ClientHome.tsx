@@ -312,9 +312,14 @@ function ClientHomeContent({ initialUser }: ClientHomeProps) {
               .then((d) => d.user && setUser(d.user))
               .catch(() => {});
           } else {
+            let serverMsg = `Upload failed (${xhr.status})`;
+            try {
+              const parsed = JSON.parse(xhr.responseText);
+              if (parsed?.error) serverMsg = `${parsed.error} (${xhr.status})`;
+            } catch {}
             setUploads((prev) =>
               prev.map((t) =>
-                t.id === taskId ? { ...t, status: 'error', error: `Upload failed (${xhr.status})` } : t
+                t.id === taskId ? { ...t, status: 'error', error: serverMsg } : t
               )
             );
           }
