@@ -53,15 +53,18 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           ? 'text/plain; charset=utf-8'
           : mimeType || 'application/octet-stream';
 
-      return new NextResponse(new Uint8Array(buffer), {
-        headers: {
-          'Content-Type': safeMime,
-          'Content-Disposition': `inline; filename="${encodeURIComponent(file.name)}"`,
-          'X-Content-Type-Options': 'nosniff',
-          'Content-Security-Policy': "default-src 'none'; sandbox",
-          'Cache-Control': 'private, max-age=3600',
-        },
-      });
+      const isPdf = lowerMime === 'application/pdf';
+      const headers: Record<string, string> = {
+        'Content-Type': safeMime,
+        'Content-Disposition': `inline; filename="${encodeURIComponent(file.name)}"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, max-age=3600',
+      };
+      if (!isPdf) {
+        headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
+      }
+
+      return new NextResponse(new Uint8Array(buffer), { headers });
     } else {
       const signedUrl = await storage.getSignedUrl(targetKey, 'read', 3600);
       return NextResponse.redirect(signedUrl);
