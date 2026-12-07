@@ -14,7 +14,7 @@ const nextConfig: NextConfig = {
           },
           {
             key: "X-Frame-Options",
-            value: "DENY",
+            value: "SAMEORIGIN",
           },
           {
             key: "Referrer-Policy",
@@ -38,7 +38,7 @@ const nextConfig: NextConfig = {
               "media-src 'self' blob: data:",
               "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com",
               "frame-src 'self' blob: data:",
-              "frame-ancestors 'none'",
+              "frame-ancestors 'self'",
               "base-uri 'self'",
               "form-action 'self' https://accounts.google.com",
             ].join("; "),
