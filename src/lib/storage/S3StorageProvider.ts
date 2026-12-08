@@ -61,6 +61,21 @@ export class S3StorageProvider implements StorageProvider {
     return Buffer.from(byteArray);
   }
 
+  async readRange(key: string, start: number, endInclusive: number): Promise<Buffer> {
+    if (endInclusive < start || start < 0) return Buffer.alloc(0);
+    const command = new GetObjectCommand({
+      Bucket: this.bucketName,
+      Key: key,
+      Range: `bytes=${start}-${endInclusive}`,
+    });
+    const response = await this.client.send(command);
+    if (!response.Body) {
+      throw new Error(`Object ${key} range body is empty`);
+    }
+    const byteArray = await response.Body.transformToByteArray();
+    return Buffer.from(byteArray);
+  }
+
   async delete(key: string): Promise<void> {
     const command = new DeleteObjectCommand({
       Bucket: this.bucketName,

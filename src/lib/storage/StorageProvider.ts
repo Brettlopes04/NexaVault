@@ -16,6 +16,9 @@ export interface StorageProvider {
   /** Download object buffer from storage */
   download(key: string): Promise<Buffer>;
 
+  /** Read an inclusive byte range [start, endInclusive] from storage */
+  readRange(key: string, start: number, endInclusive: number): Promise<Buffer>;
+
   /** Delete an object from storage */
   delete(key: string): Promise<void>;
 

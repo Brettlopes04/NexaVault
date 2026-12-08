@@ -968,6 +968,7 @@ function ClientHomeContent({ initialUser }: ClientHomeProps) {
             setPdfToAnnotateInNotes(file);
             setActiveTab('notes');
           }}
+          onRefreshDrive={() => loadDriveContents()}
         />
       )}
 

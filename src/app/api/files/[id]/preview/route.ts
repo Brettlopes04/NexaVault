@@ -2,6 +2,12 @@ import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getStorageProvider } from '@/lib/storage';
 import { SharingService } from '@/lib/services/sharing/sharingService';
+import {
+  extractOdtOrRtfHtml,
+  extractPptxPreview,
+  extractSpreadsheetPreview,
+  inspectBinaryMetadata,
+} from '@/lib/preview/documentService';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,8 +20,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const linkToken = searchParams.get('token') || undefined;
 
     const user = await getCurrentUser();
-
-    // Strict server-side permission check for VIEW
     const auth = await SharingService.checkFilePermission(id, user?.userId || null, 'VIEW', linkToken);
 
     if (!auth.granted || !auth.file) {
@@ -26,6 +30,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const storage = getStorageProvider();
     let targetKey = file.physicalObject.storageKey;
     let mimeType = file.mimeType;
+    const ext = (file.extension || '').toLowerCase();
 
     if (type === 'thumb' && file.photoMetadata?.thumbnailKey) {
       targetKey = file.photoMetadata.thumbnailKey;
@@ -39,15 +44,34 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
     if (format === 'docx-html') {
       const buffer = await storage.download(file.physicalObject.storageKey);
+      if (ext === 'rtf' || ext === 'odt') {
+        const html = await extractOdtOrRtfHtml(buffer, ext);
+        return NextResponse.json({ html });
+      }
       const mammoth = await import('mammoth');
       const result = await mammoth.convertToHtml({ buffer });
       return NextResponse.json({ html: result.value || '<p>Empty document</p>' });
     }
 
+    if (format === 'spreadsheet') {
+      const buffer = await storage.download(file.physicalObject.storageKey);
+      return NextResponse.json(extractSpreadsheetPreview(buffer));
+    }
+
+    if (format === 'pptx') {
+      const buffer = await storage.download(file.physicalObject.storageKey);
+      return NextResponse.json(await extractPptxPreview(buffer));
+    }
+
+    if (format === 'metadata') {
+      const head = await storage.readRange(file.physicalObject.storageKey, 0, 4095);
+      return NextResponse.json(inspectBinaryMetadata(head, ext));
+    }
+
     if (providerName === 'local') {
       const buffer = await storage.download(targetKey);
       const lowerMime = (mimeType || '').toLowerCase();
-      // Prevent stored XSS from untrusted HTML or SVG uploads
+      // Prevent stored XSS from untrusted HTML or SVG uploads when viewed directly
       const safeMime =
         lowerMime.includes('html') || lowerMime.includes('svg')
           ? 'text/plain; charset=utf-8'

@@ -41,6 +41,25 @@ export class LocalStorageProvider implements StorageProvider {
     return await fs.readFile(filePath);
   }
 
+  async readRange(key: string, start: number, endInclusive: number): Promise<Buffer> {
+    const filePath = this.getFilePath(key);
+    const stat = await fs.stat(filePath);
+    if (stat.size === 0 || start >= stat.size) {
+      return Buffer.alloc(0);
+    }
+    const clampedEnd = Math.min(endInclusive, stat.size - 1);
+    const len = Math.max(0, clampedEnd - start + 1);
+    if (len === 0) return Buffer.alloc(0);
+    const fh = await fs.open(filePath, 'r');
+    try {
+      const buf = Buffer.allocUnsafe(len);
+      const { bytesRead } = await fh.read(buf, 0, len, start);
+      return bytesRead === len ? buf : buf.subarray(0, bytesRead);
+    } finally {
+      await fh.close();
+    }
+  }
+
   async delete(key: string): Promise<void> {
     const filePath = this.getFilePath(key);
     if (existsSync(filePath)) {
