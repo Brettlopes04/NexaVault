@@ -12,7 +12,8 @@ export type UploadErrorCode =
   | 'CANCELLED'
   | 'PAUSED'
   | 'NETWORK_INTERRUPTED'
-  | 'STORAGE_UNAVAILABLE';
+  | 'STORAGE_UNAVAILABLE'
+  | 'STORAGE_CORS_BLOCKED';
 
 export interface UploadProgressSnapshot {
   uploadedBytes: number;
@@ -228,12 +229,40 @@ function uploadXhr(params: {
       });
     };
 
-    xhr.onerror = () => {
+    xhr.onerror = async () => {
       untrack();
       const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+      if (offline) {
+        reject({
+          code: 'OFFLINE',
+          message: 'Device is offline — waiting for connection',
+          retryable: true,
+        });
+        return;
+      }
+
+      // If this was a cross-origin PUT to cloud storage, check /api/health to distinguish
+      // CORS rejection (403 preflight at 0 B) from an actual network drop.
+      const isCrossOrigin =
+        params.url.startsWith('http://') || params.url.startsWith('https://');
+      if (isCrossOrigin && !params.url.startsWith(window.location.origin)) {
+        try {
+          const healthRes = await fetch('/api/health', { cache: 'no-store' });
+          if (healthRes.ok) {
+            reject({
+              code: 'STORAGE_CORS_BLOCKED',
+              message:
+                'Cloud storage bucket blocked direct upload (CORS). Enable S3 CORS (PUT/GET/HEAD + Expose ETag) on your bucket.',
+              retryable: false,
+            });
+            return;
+          }
+        } catch {}
+      }
+
       reject({
-        code: offline ? 'OFFLINE' : 'NETWORK_INTERRUPTED',
-        message: offline ? 'Device is offline — waiting for connection' : 'Network connection interrupted during upload',
+        code: 'NETWORK_INTERRUPTED',
+        message: 'Network connection interrupted during upload',
         retryable: true,
       });
     };

@@ -7,6 +7,7 @@ import path from 'path';
 import { MediaProcessor } from '@/lib/services/mediaProcessor';
 
 const DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024; // 5 GiB
+let corsAttempted = false;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const S3_MIN_PART_SIZE = 5 * 1024 * 1024; // 5 MiB (S3/B2/R2 requirement)
 const LOCAL_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB
@@ -133,6 +134,11 @@ export async function POST(req: Request) {
     const providerName = (process.env.STORAGE_PROVIDER || 'local').toLowerCase();
 
     if (action === 'INIT_MULTIPART' || action === 'SINGLE_PRESIGNED_URL') {
+      if (providerName !== 'local' && !corsAttempted && 'ensureCors' in storage && typeof storage.ensureCors === 'function') {
+        corsAttempted = true;
+        const origin = new URL(req.url).origin;
+        await storage.ensureCors(origin).catch(() => {});
+      }
       if (!filename || typeof filename !== 'string' || typeof size !== 'number' || size <= 0) {
         return NextResponse.json({ error: 'Invalid filename or file size' }, { status: 400 });
       }

@@ -9,6 +9,7 @@ import {
   UploadPartCommand,
   CompleteMultipartUploadCommand,
   AbortMultipartUploadCommand,
+  PutBucketCorsCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { StorageProvider, MultipartPart, ObjectMetadata } from './StorageProvider';
@@ -169,5 +170,29 @@ export class S3StorageProvider implements StorageProvider {
       mimeType: res.ContentType,
       updatedAt: res.LastModified,
     };
+  }
+
+  async ensureCors(allowedOrigin: string): Promise<boolean> {
+    try {
+      await this.client.send(
+        new PutBucketCorsCommand({
+          Bucket: this.bucketName,
+          CORSConfiguration: {
+            CORSRules: [
+              {
+                AllowedOrigins: [allowedOrigin, 'http://localhost:3005'],
+                AllowedMethods: ['GET', 'PUT', 'POST', 'HEAD'],
+                AllowedHeaders: ['*'],
+                ExposeHeaders: ['ETag'],
+                MaxAgeSeconds: 3600,
+              },
+            ],
+          },
+        })
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
