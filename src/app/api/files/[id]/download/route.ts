@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
+import { createReadStream, existsSync } from 'fs';
+import { Readable } from 'stream';
+import path from 'path';
 import { getCurrentUser } from '@/lib/auth';
 import { getStorageProvider } from '@/lib/storage';
+import { getLocalStorageBaseDir } from '@/lib/storage/LocalStorageProvider';
 import { SharingService } from '@/lib/services/sharing/sharingService';
 
 export const dynamic = 'force-dynamic';
@@ -24,8 +28,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const providerName = (process.env.STORAGE_PROVIDER || 'local').toLowerCase();
 
     if (providerName === 'local') {
-      const buffer = await storage.download(file.physicalObject.storageKey);
-      return new NextResponse(new Uint8Array(buffer), {
+      const baseDir = getLocalStorageBaseDir();
+      const safeKey = path.normalize(file.physicalObject.storageKey).replace(/^(\.\.[/\\])+/, '');
+      const filePath = path.resolve(/*turbopackIgnore: true*/ baseDir, safeKey);
+      if (!filePath.startsWith(baseDir + path.sep) || !existsSync(/*turbopackIgnore: true*/ filePath)) {
+        return NextResponse.json({ error: 'File not found in storage' }, { status: 404 });
+      }
+      const nodeStream = createReadStream(/*turbopackIgnore: true*/ filePath);
+      const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
+      return new NextResponse(webStream, {
         headers: {
           'Content-Type': file.mimeType || 'application/octet-stream',
           'Content-Disposition': `attachment; filename="${encodeURIComponent(file.name)}"`,

@@ -63,10 +63,8 @@ export class LocalStorageProvider implements StorageProvider {
   }
 
   async getSignedUrl(key: string, operation: 'read' | 'write', expiresInSeconds: number = 3600): Promise<string> {
-    // For local storage, route via internal API endpoint `/api/storage/local`
-    const baseUrl = process.env.NEXTAUTH_URL || 'http://localhost:3005';
     const expires = Math.floor(Date.now() / 1000) + expiresInSeconds;
-    return `${baseUrl}/api/storage/local?key=${encodeURIComponent(key)}&op=${operation}&expires=${expires}`;
+    return `/api/storage/local?key=${encodeURIComponent(key)}&op=${operation}&expires=${expires}`;
   }
 
   async createMultipartUpload(key: string, _mimeType: string): Promise<{ uploadId: string; key: string }> {
@@ -77,8 +75,7 @@ export class LocalStorageProvider implements StorageProvider {
   }
 
   async getSignedPartUrl(key: string, uploadId: string, partNumber: number): Promise<string> {
-    const baseUrl = process.env.NEXTAUTH_URL || 'http://localhost:3005';
-    return `${baseUrl}/api/storage/local/part?key=${encodeURIComponent(key)}&uploadId=${uploadId}&partNumber=${partNumber}`;
+    return `/api/storage/local/part?key=${encodeURIComponent(key)}&uploadId=${uploadId}&partNumber=${partNumber}`;
   }
 
   async completeMultipartUpload(key: string, uploadId: string, parts: MultipartPart[]): Promise<void> {
@@ -86,17 +83,20 @@ export class LocalStorageProvider implements StorageProvider {
     const filePath = this.getFilePath(key);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
 
-    // Sort parts by part number
-    const sortedParts = parts.sort((a, b) => a.PartNumber - b.PartNumber);
-    const targetHandle = await fs.open(filePath, 'w');
+    const sortedParts = [...parts].sort((a, b) => a.PartNumber - b.PartNumber);
+    for (const part of sortedParts) {
+      const partPath = path.join(tempDir, `part_${part.PartNumber}`);
+      if (!existsSync(partPath)) {
+        throw new Error(`Missing uploaded chunk ${part.PartNumber} for upload ${uploadId}`);
+      }
+    }
 
+    const targetHandle = await fs.open(filePath, 'w');
     try {
       for (const part of sortedParts) {
         const partPath = path.join(tempDir, `part_${part.PartNumber}`);
-        if (existsSync(partPath)) {
-          const partBuffer = await fs.readFile(partPath);
-          await targetHandle.write(partBuffer);
-        }
+        const partBuffer = await fs.readFile(partPath);
+        await targetHandle.write(partBuffer);
       }
     } finally {
       await targetHandle.close();

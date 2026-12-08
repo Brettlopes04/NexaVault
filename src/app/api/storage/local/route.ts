@@ -36,16 +36,15 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: 'Invalid storage key' }, { status: 400 });
     }
 
-    if (!existsSync(filePath)) {
+    if (!existsSync(/*turbopackIgnore: true*/ filePath)) {
       return NextResponse.json({ error: 'File not found' }, { status: 404 });
     }
 
-    const buffer = await fs.readFile(filePath);
+    const buffer = await fs.readFile(/*turbopackIgnore: true*/ filePath);
     return new NextResponse(buffer, {
       headers: {
         'Content-Type': 'application/octet-stream',
-        'Content-Disposition': `attachment; filename="${encodeURIComponent(path.basename(filePath))}"`,
-        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, max-age=3600',
       },
     });
   } catch (err: any) {
@@ -62,9 +61,15 @@ export async function PUT(req: Request) {
     await requireAuth();
     const { searchParams } = new URL(req.url);
     const key = searchParams.get('key');
+    const op = searchParams.get('op');
+    const expires = searchParams.get('expires');
 
-    if (!key) {
-      return NextResponse.json({ error: 'Missing object key' }, { status: 400 });
+    if (!key || (op && op !== 'write')) {
+      return NextResponse.json({ error: 'Invalid write request' }, { status: 400 });
+    }
+
+    if (expires && Number(expires) < Math.floor(Date.now() / 1000)) {
+      return NextResponse.json({ error: 'Signed URL expired' }, { status: 403 });
     }
 
     const filePath = resolveSafeStoragePath(key);
@@ -72,18 +77,16 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: 'Invalid storage key' }, { status: 400 });
     }
 
-    const arrayBuffer = await req.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
     await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, buffer);
+    const buffer = Buffer.from(await req.arrayBuffer());
+    await fs.writeFile(/*turbopackIgnore: true*/ filePath, buffer);
 
-    return NextResponse.json({ success: true, key: path.basename(filePath) });
+    return NextResponse.json({ success: true, size: buffer.length });
   } catch (err: any) {
     if (err?.message === 'Unauthorized') {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    console.error('Local storage upload error:', err);
+    console.error('Local storage write error:', err);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

@@ -4,6 +4,7 @@ import React from 'react';
 import { Sidebar, NavTab } from '@/components/layout/Sidebar';
 import { Navbar } from '@/components/layout/Navbar';
 import { UploadManager, UploadTaskItem } from '@/components/layout/UploadManager';
+import { UploadController, runResumableUpload } from '@/lib/upload/resumableUploader';
 import { FileExplorer } from '@/components/drive/FileExplorer';
 import { FilePreviewModal } from '@/components/drive/FilePreviewModal';
 import { PhotoTimeline } from '@/components/photos/PhotoTimeline';
@@ -146,8 +147,8 @@ function ClientHomeContent({ initialUser }: ClientHomeProps) {
   // Upload Manager state
   const [uploads, setUploads] = React.useState<UploadTaskItem[]>([]);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
-  const uploadXhrRefs = React.useRef<Record<string, XMLHttpRequest>>({});
-  const uploadFileRefs = React.useRef<Record<string, { file: File; filenameOverride?: string }>>({});
+  const uploadControllerRefs = React.useRef<Record<string, UploadController>>({});
+  const uploadFileRefs = React.useRef<Record<string, { file: File; filenameOverride?: string; folderId: string | null }>>({});
   const [duplicateConflict, setDuplicateConflict] = React.useState<{
     file: File;
     existingFile: any;
@@ -257,11 +258,12 @@ function ClientHomeContent({ initialUser }: ClientHomeProps) {
     if (activeTab === 'trash') loadTrash();
   }, [user, activeTab, currentFolderId, loadDriveContents, loadPhotoTimeline, loadAlbums, loadTrash]);
 
-  // Single file XHR upload with real byte-level progress
+  // Resumable chunked / multipart upload engine with real progress, speed, ETA & accurate error classification
   const uploadSingleFile = React.useCallback(
-    async (taskId: string, file: File, filenameOverride?: string) => {
+    async (taskId: string, file: File, filenameOverride?: string, targetFolderOverride?: string | null) => {
       const targetName = filenameOverride || file.name;
-      uploadFileRefs.current[taskId] = { file, filenameOverride };
+      const folderId = targetFolderOverride !== undefined ? targetFolderOverride : currentFolderId;
+      uploadFileRefs.current[taskId] = { file, filenameOverride, folderId };
 
       // Storage quota pre-check
       const usedBytes = Math.max(0, Number(user?.usedStorageBytes) || 0);
@@ -269,94 +271,90 @@ function ClientHomeContent({ initialUser }: ClientHomeProps) {
       if (usedBytes + file.size > quotaBytes) {
         setUploads((prev) =>
           prev.map((t) =>
-            t.id === taskId ? { ...t, status: 'error', error: 'Insufficient storage quota' } : t
+            t.id === taskId
+              ? {
+                  ...t,
+                  status: 'error',
+                  error: 'Insufficient storage quota. Free up space or upgrade your storage plan.',
+                  errorCode: 'QUOTA_EXCEEDED',
+                }
+              : t
           )
         );
         toastError(`Not enough storage space for "${targetName}".`);
         return;
       }
 
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        await SyncManager.enqueue('UPLOAD_FILE', { folderId: currentFolderId }, file, targetName);
-        setUploads((prev) =>
-          prev.map((t) => (t.id === taskId ? { ...t, status: 'error', error: 'Queued offline' } : t))
-        );
-        return;
-      }
+      const controller = new UploadController();
+      uploadControllerRefs.current[taskId] = controller;
 
-      await new Promise<void>((resolve) => {
-        const xhr = new XMLHttpRequest();
-        uploadXhrRefs.current[taskId] = xhr;
-
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            const pct = Math.min(99, Math.round((e.loaded / e.total) * 100));
-            setUploads((prev) =>
-              prev.map((t) =>
-                t.id === taskId ? { ...t, progress: pct, status: pct >= 99 ? 'processing' : 'uploading' } : t
-              )
-            );
-          }
-        };
-
-        xhr.onload = () => {
-          delete uploadXhrRefs.current[taskId];
-          if (xhr.status >= 200 && xhr.status < 300) {
-            setUploads((prev) =>
-              prev.map((t) => (t.id === taskId ? { ...t, progress: 100, status: 'completed' } : t))
-            );
-            loadDriveContents();
-            loadPhotoTimeline();
-            fetch('/api/auth/me')
-              .then((r) => r.json())
-              .then((d) => d.user && setUser(d.user))
-              .catch(() => {});
-          } else {
-            let serverMsg = `Upload failed (${xhr.status})`;
-            try {
-              const parsed = JSON.parse(xhr.responseText);
-              if (parsed?.error) serverMsg = `${parsed.error} (${xhr.status})`;
-            } catch {}
-            setUploads((prev) =>
-              prev.map((t) =>
-                t.id === taskId ? { ...t, status: 'error', error: serverMsg } : t
-              )
-            );
-          }
-          resolve();
-        };
-
-        xhr.onerror = async () => {
-          delete uploadXhrRefs.current[taskId];
-          await SyncManager.enqueue('UPLOAD_FILE', { folderId: currentFolderId }, file, targetName);
+      const result = await runResumableUpload({
+        file,
+        targetName,
+        folderId,
+        controller,
+        onUpdate: (snap) => {
           setUploads((prev) =>
             prev.map((t) =>
-              t.id === taskId ? { ...t, status: 'error', error: 'Network error - Queued offline' } : t
+              t.id === taskId
+                ? {
+                    ...t,
+                    uploadedBytes: snap.uploadedBytes,
+                    progress: snap.progress,
+                    speedBps: snap.speedBps,
+                    etaSeconds: snap.etaSeconds,
+                    status: snap.status,
+                    error: snap.error,
+                    errorCode: snap.errorCode,
+                  }
+                : t
             )
           );
-          resolve();
-        };
-
-        xhr.onabort = () => {
-          delete uploadXhrRefs.current[taskId];
-          setUploads((prev) =>
-            prev.map((t) => (t.id === taskId ? { ...t, status: 'cancelled', error: 'Cancelled' } : t))
-          );
-          resolve();
-        };
-
-        const formData = new FormData();
-        formData.append('file', file, targetName);
-        if (currentFolderId) {
-          formData.append('folderId', currentFolderId);
-        }
-
-        xhr.open('POST', '/api/files/upload');
-        xhr.send(formData);
+        },
       });
+
+      delete uploadControllerRefs.current[taskId];
+
+      if (result.ok) {
+        loadDriveContents();
+        loadPhotoTimeline();
+        fetch('/api/auth/me')
+          .then((r) => r.json())
+          .then((d) => d.user && setUser(d.user))
+          .catch(() => {});
+      } else if (result.offlineQueued) {
+        await SyncManager.enqueue('UPLOAD_FILE', { folderId }, file, targetName);
+      }
     },
     [currentFolderId, loadDriveContents, loadPhotoTimeline, toastError, user]
   );
+
+  // Auto-resume interrupted network/offline uploads when connectivity returns
+  React.useEffect(() => {
+    const handleOnline = () => {
+      setUploads((prev) => {
+        const toResume = prev.filter(
+          (u) =>
+            u.status === 'error' &&
+            (u.errorCode === 'OFFLINE' || u.errorCode === 'NETWORK_INTERRUPTED') &&
+            uploadFileRefs.current[u.id]
+        );
+        for (const task of toResume) {
+          const ref = uploadFileRefs.current[task.id];
+          if (ref) {
+            uploadSingleFile(task.id, ref.file, ref.filenameOverride, ref.folderId);
+          }
+        }
+        return prev.map((u) =>
+          u.status === 'error' && (u.errorCode === 'OFFLINE' || u.errorCode === 'NETWORK_INTERRUPTED')
+            ? { ...u, status: 'uploading', error: undefined }
+            : u
+        );
+      });
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [uploadSingleFile]);
 
   // Upload handler with duplicate filename detection
   const handleUploadFiles = async (fileList: FileList | File[]) => {
@@ -388,13 +386,15 @@ function ClientHomeContent({ initialUser }: ClientHomeProps) {
       const newTask: UploadTaskItem = {
         id: taskId,
         filename: targetName,
+        mimeType: file.type || 'application/octet-stream',
         size: file.size,
+        uploadedBytes: 0,
         progress: 0,
         status: 'uploading',
       };
 
       setUploads((prev) => [...prev, newTask]);
-      await uploadSingleFile(taskId, file, targetName);
+      void uploadSingleFile(taskId, file, targetName);
     }
   };
 
@@ -876,10 +876,22 @@ function ClientHomeContent({ initialUser }: ClientHomeProps) {
       {/* Floating Upload Manager */}
       <UploadManager
         uploads={uploads}
+        onPauseUpload={(id) => {
+          uploadControllerRefs.current[id]?.pause();
+        }}
+        onResumeUpload={(id) => {
+          const ref = uploadFileRefs.current[id];
+          if (ref) {
+            setUploads((prev) =>
+              prev.map((u) => (u.id === id ? { ...u, status: 'uploading', error: undefined } : u))
+            );
+            uploadSingleFile(id, ref.file, ref.filenameOverride, ref.folderId);
+          }
+        }}
         onCancelUpload={(id) => {
-          const xhr = uploadXhrRefs.current[id];
-          if (xhr) {
-            xhr.abort();
+          const ctrl = uploadControllerRefs.current[id];
+          if (ctrl) {
+            void ctrl.cancel();
           } else {
             setUploads((prev) => prev.filter((u) => u.id !== id));
           }
@@ -890,11 +902,17 @@ function ClientHomeContent({ initialUser }: ClientHomeProps) {
             setUploads((prev) =>
               prev.map((u) => (u.id === id ? { ...u, status: 'uploading', progress: 0, error: undefined } : u))
             );
-            uploadSingleFile(id, ref.file, ref.filenameOverride);
+            uploadSingleFile(id, ref.file, ref.filenameOverride, ref.folderId);
           }
         }}
+        onRemoveUpload={(id) => {
+          delete uploadFileRefs.current[id];
+          setUploads((prev) => prev.filter((u) => u.id !== id));
+        }}
         onClearCompleted={() =>
-          setUploads((prev) => prev.filter((u) => u.status === 'uploading' || u.status === 'queued' || u.status === 'processing'))
+          setUploads((prev) =>
+            prev.filter((u) => u.status === 'uploading' || u.status === 'queued' || u.status === 'processing' || u.status === 'paused')
+          )
         }
       />
 
