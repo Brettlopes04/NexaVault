@@ -39,9 +39,9 @@ export interface PersistedUploadSession {
 }
 
 const STORAGE_KEY = 'nexavault_resumable_uploads_v1';
-const SMALL_DIRECT_THRESHOLD = 3.5 * 1024 * 1024; // 3.5 MiB
-const MULTIPART_THRESHOLD = 5 * 1024 * 1024; // 5 MiB (S3/B2 min part size)
-const MAX_CHUNK_CONCURRENCY = 3;
+const SMALL_DIRECT_THRESHOLD = 3.5 * 1024 * 1024; // 3.5 MiB (within Vercel 4.5 MB limit)
+const MULTIPART_THRESHOLD = 25 * 1024 * 1024; // 25 MiB (single direct B2 PUT up to 25 MiB)
+const MAX_CHUNK_CONCURRENCY = 6; // Saturate browser HTTP connections per origin
 const MAX_RETRY_ATTEMPTS = 3;
 
 function getFingerprint(file: File, targetName: string, folderId: string | null): string {
@@ -725,8 +725,8 @@ export async function runResumableUpload(params: {
               inFlightBytes.delete(partNumber);
               completedPartsMap.set(partNumber, etag);
 
-              // Persist completed chunk state on server
-              await fetch('/api/files/upload/presign', {
+              // Persist completed chunk state asynchronously without blocking next chunk
+              void fetch('/api/files/upload/presign', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({

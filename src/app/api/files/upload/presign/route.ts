@@ -9,7 +9,7 @@ import { MediaProcessor } from '@/lib/services/mediaProcessor';
 const DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024; // 5 GiB
 let corsAttempted = false;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-const S3_MIN_PART_SIZE = 5 * 1024 * 1024; // 5 MiB (S3/B2/R2 requirement)
+const S3_MIN_PART_SIZE = 8 * 1024 * 1024; // 8 MiB chunks for fast S3/B2/R2 throughput
 const LOCAL_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB
 
 function getChunkSizeForProvider(provider: string): number {
